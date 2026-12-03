@@ -92,5 +92,5 @@
   "engines": {
     "node": ">=22.12"
   },
-  "packageManager": "npm@11.19.0"
+  "packageManager": "npm@12.2.3"
 }
