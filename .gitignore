@@ -45,6 +45,9 @@ jspm_packages
 # Non-npm lockfiles
 yarn.lock
 pnpm-lock.yaml
+bun.lock
+bun.lockb
+deno.lock
 
 # Cache
 .cache
