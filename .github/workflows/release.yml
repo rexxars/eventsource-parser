@@ -22,7 +22,7 @@ jobs:
       pull-requests: write # create/update the "Version Packages" pull request
       id-token: write # npm trusted publishing (OIDC) + provenance
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           # Changesets needs the full history to diff against the base branch
           fetch-depth: 0
