@@ -38,7 +38,7 @@ jobs:
       # Checked out from the base branch, never from the pull request, so a pull
       # request cannot rewrite the script that runs with a write-scoped token
       - name: Check out the base branch
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
         with:
           ref: ${{ github.event.pull_request.base.ref }}
           sparse-checkout: |
@@ -67,7 +67,7 @@ jobs:
 
       - name: Check out the pull request branch
         if: steps.analyze.outputs.action != 'skip'
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
         with:
           ref: ${{ github.event.pull_request.head.sha }}
           fetch-depth: 1
