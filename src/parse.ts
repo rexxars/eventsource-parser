@@ -252,7 +252,7 @@ export function createParser(config: ParserConfig): EventSourceParser {
    *
    * The SSE spec permits three line terminators: `\n`, `\r`, and `\r\n`. Real-world
    * streams almost always use plain `\n`, so we take a fast path when no `\r` is
-   * present in the chunk. The slow path is spec-correct but does more work per line.
+   * present in the chunk. The slow path also tracks `\r` and has no single-line shortcut.
    */
   function processLines(chunk: string): string {
     let searchIndex = 0
@@ -331,47 +331,73 @@ export function createParser(config: ParserConfig): EventSourceParser {
       return chunk.slice(searchIndex)
     }
 
-    // Slow path: the chunk contains at least one `\r`, so lines may be terminated
-    // by `\r`, `\n`, or `\r\n`. We locate the next terminator by looking at both
-    // the nearest `\r` and `\n` and picking whichever comes first.
-    let crIndex = chunk.indexOf('\r', searchIndex)
-    let lfIndex = chunk.indexOf('\n', searchIndex)
-    while (searchIndex < chunk.length) {
-      let lineEnd = -1
-      if (crIndex !== -1 && lfIndex !== -1) {
-        lineEnd = crIndex < lfIndex ? crIndex : lfIndex
-      } else if (crIndex !== -1) {
-        // A trailing `\r` at the very end of the chunk is ambiguous: it could be
-        // a bare-CR terminator, or the first half of a `\r\n` whose `\n` arrives
-        // in the next chunk. Defer until we see more input.
-        if (crIndex === chunk.length - 1) {
-          lineEnd = -1
+    return processLinesWithCR(chunk)
+  }
+
+  // Slow path of `processLines`, for a chunk that contains at least one `\r`, so lines
+  // may be terminated by `\r`, `\n`, or `\r\n`. Lines get the same inline `data:` /
+  // `event:` / blank-line handling as the fast path, without the single-line shortcut.
+  function processLinesWithCR(chunk: string): string {
+    let searchIndex = 0
+    let lfIndex = chunk.indexOf('\n')
+    let crIndex = chunk.indexOf('\r')
+    let lineEnd = lfIndex
+    if (lfIndex === -1 || crIndex < lfIndex) {
+      // A trailing `\r` at the very end of the chunk is ambiguous: it could be a bare-CR
+      // terminator, or the first half of a `\r\n` whose `\n` arrives in the next chunk.
+      // Defer until we see more input.
+      lineEnd = crIndex === chunk.length - 1 ? -1 : crIndex
+    }
+
+    while (lineEnd !== -1) {
+      if (searchIndex === lineEnd) {
+        // Blank line: end-of-event marker.
+        dispatchEvent()
+        if (checkForBufferOverflow()) return ''
+      } else {
+        const firstCharCode = chunk.charCodeAt(searchIndex)
+        if (isDataPrefix(chunk, searchIndex, firstCharCode)) {
+          // `data:` line — append the value to the event's data buffer.
+          // 'data:'.length === 5, 'data: '.length === 6
+          const valueStart =
+            chunk.charCodeAt(searchIndex + 5) === SPACE ? searchIndex + 6 : searchIndex + 5
+          const value = chunk.slice(valueStart, lineEnd)
+          // Multi-line data: concatenate with newline separator per spec.
+          data = dataLines === 0 ? value : `${data}\n${value}`
+          dataLines++
+        } else if (isEventPrefix(chunk, searchIndex, firstCharCode)) {
+          // `event:` line — set the event type for the next dispatch. Per spec,
+          // an empty value resets `event type` to its default (undefined here).
+          // 'event:'.length === 6, 'event: '.length === 7
+          eventType =
+            chunk.slice(
+              chunk.charCodeAt(searchIndex + 6) === SPACE ? searchIndex + 7 : searchIndex + 6,
+              lineEnd,
+            ) || undefined
         } else {
-          lineEnd = crIndex
+          // Everything else: `id:`, `retry:`, comment lines (`:` prefix), unknown
+          // fields, or malformed lines. These are rarer and go through the full
+          // per-line parser, which handles the SSE field grammar in detail.
+          parseLine(chunk, searchIndex, lineEnd)
         }
-      } else if (lfIndex !== -1) {
-        lineEnd = lfIndex
+        if (checkForBufferOverflow()) return ''
       }
 
-      if (lineEnd === -1) {
-        break
-      }
-
-      parseLine(chunk, searchIndex, lineEnd)
-      if (checkForBufferOverflow()) return ''
       searchIndex = lineEnd + 1
+
       // If we just consumed a `\r` and the next char is `\n`, skip it so the
       // pair is treated as a single terminator rather than an empty line.
-      if (chunk.charCodeAt(searchIndex - 1) === CR && chunk.charCodeAt(searchIndex) === LF) {
-        searchIndex++
-      }
-
-      // Reuse unconsumed matches and failed searches instead of rescanning the suffix.
-      if (crIndex !== -1 && crIndex < searchIndex) {
+      if (lineEnd === crIndex) {
+        if (chunk.charCodeAt(searchIndex) === LF) searchIndex++
         crIndex = chunk.indexOf('\r', searchIndex)
       }
+      // Reuse unconsumed matches and failed searches instead of rescanning the suffix.
       if (lfIndex !== -1 && lfIndex < searchIndex) {
         lfIndex = chunk.indexOf('\n', searchIndex)
+      }
+      lineEnd = lfIndex
+      if (crIndex !== -1 && (lfIndex === -1 || crIndex < lfIndex)) {
+        lineEnd = crIndex === chunk.length - 1 ? -1 : crIndex
       }
     }
 
