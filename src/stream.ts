@@ -97,6 +97,9 @@ export class EventSourceParserStream extends TransformStream<string, EventSource
             // throw from the next chunk.
             if (onError === 'terminate' || error.type === 'max-buffer-size-exceeded') {
               controller.error(error)
+              // Leave `feed()`, so the rest of the chunk isn't parsed and no further
+              // callbacks (such as `onId`) are invoked for an errored stream.
+              throw error
             }
 
             // Ignore by default

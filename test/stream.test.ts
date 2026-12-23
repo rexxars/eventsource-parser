@@ -113,3 +113,25 @@ test('maxBufferSize: errors before dispatching overflowing data in one chunk', a
   await expect(eventStream.read()).rejects.toMatchObject({type: 'max-buffer-size-exceeded'})
   expect(onError).toHaveBeenCalledTimes(1)
 })
+
+test('stops parsing the current chunk when onError is `terminate`', async () => {
+  const onId = vi.fn()
+  const onRetry = vi.fn()
+  const onComment = vi.fn()
+  const response = new Response('bogus\nretry: 5\n: comment\nid: 7\ndata: lost\n\n')
+  if (!response.body) {
+    throw new Error('No body')
+  }
+
+  const eventStream = response.body
+    .pipeThrough(new TextDecoderStream())
+    .pipeThrough(new EventSourceParserStream({onError: 'terminate', onId, onRetry, onComment}))
+    .getReader()
+
+  await expect(eventStream.read()).rejects.toMatchObject({type: 'unknown-field', line: 'bogus'})
+
+  // The event with ID 7 was never delivered, so its ID must not be reported either
+  expect(onId).not.toHaveBeenCalled()
+  expect(onRetry).not.toHaveBeenCalled()
+  expect(onComment).not.toHaveBeenCalled()
+})
