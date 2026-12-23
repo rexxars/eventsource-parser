@@ -2,6 +2,7 @@ import {expect, test, vi} from 'vitest'
 
 import {ParseError} from '../src/errors.ts'
 import {createParser} from '../src/parse.ts'
+import type {EventSourceMessage} from '../src/types.ts'
 import {
   getBasicFixtureStream,
   getCarriageReturnFixtureStream,
@@ -1060,6 +1061,47 @@ test('maxBufferSize: undefined option means unbounded (default behavior)', () =>
 
   parser.feed(`data: ${'x'.repeat(1_000_000)}`)
   expect(onError).not.toHaveBeenCalled()
+})
+
+test.each([
+  ['lf', '\n'],
+  ['cr', '\r'],
+  ['crlf', '\r\n'],
+])('does not leak fields into the next event when `onEvent` throws (%s)', (_name, eol) => {
+  const onEvent = vi.fn(({data}: EventSourceMessage) => {
+    JSON.parse(data)
+  })
+  const parser = createParser({onEvent})
+  const lines = (...input: string[]) => input.map((line) => line + eol).join('')
+
+  // Single `data` line
+  expect(() => parser.feed(lines('id: 1', 'event: foo', 'data: {bad', ''))).toThrow(SyntaxError)
+  parser.feed(lines('data: {"n": 1}', ''))
+  expect(onEvent).toHaveBeenLastCalledWith({id: undefined, event: undefined, data: '{"n": 1}'})
+
+  // Multiple `data` lines
+  expect(() => parser.feed(lines('id: 2', 'event: foo', 'data: {', 'data: bad', ''))).toThrow(
+    SyntaxError,
+  )
+  parser.feed(lines('data: {"n": 2}', ''))
+  expect(onEvent).toHaveBeenLastCalledWith({id: undefined, event: undefined, data: '{"n": 2}'})
+  expect(onEvent).toHaveBeenCalledTimes(4)
+})
+
+test('does not leak fields into the next event when `onId` throws', () => {
+  const onEvent = vi.fn()
+  const onId = vi.fn(() => {
+    throw new Error('onId failed')
+  })
+  const parser = createParser({onEvent, onId})
+
+  expect(() => parser.feed('id: 1\nevent: foo\ndata: a\n\n')).toThrow('onId failed')
+  expect(() => parser.feed('id: 2\nevent: foo\ndata: a\ndata: b\n\n')).toThrow('onId failed')
+  parser.feed('data: next\n\n')
+
+  expect(onId).toHaveBeenCalledTimes(2)
+  expect(onEvent).toHaveBeenCalledTimes(1)
+  expect(onEvent).toHaveBeenCalledWith({id: undefined, event: undefined, data: 'next'})
 })
 
 test('passing a function to `createParser` will throw with helpful error', () => {

@@ -268,16 +268,7 @@ export function createParser(config: ParserConfig): EventSourceParser {
         // and reset the buffered fields. This is hoisted out of `parseLine` because
         // it's the single most common line shape after `data:` lines.
         if (searchIndex === lfIndex) {
-          if (id !== undefined) {
-            onId?.(id)
-          }
-          if (dataLines > 0) {
-            onEvent?.({id, event: eventType, data})
-          }
-          id = undefined
-          data = ''
-          dataLines = 0
-          eventType = undefined
+          dispatchEvent()
           searchIndex = lfIndex + 1
           lfIndex = chunk.indexOf('\n', searchIndex)
           continue
@@ -295,13 +286,15 @@ export function createParser(config: ParserConfig): EventSourceParser {
           // typical single-line SSE event (ChatGPT-style streams, etc.) and is
           // hot enough to be worth the duplication.
           if (dataLines === 0 && chunk.charCodeAt(lfIndex + 1) === LF) {
-            if (id !== undefined) {
-              onId?.(id)
-            }
-            onEvent?.({id, event: eventType, data: value})
+            const eventId = id
+            const event = eventType
+            // Clear before the callbacks, see `dispatchEvent`
             id = undefined
-            data = ''
             eventType = undefined
+            if (eventId !== undefined) {
+              onId?.(eventId)
+            }
+            onEvent?.({id: eventId, event, data: value})
             searchIndex = lfIndex + 2
             lfIndex = chunk.indexOf('\n', searchIndex)
             continue
@@ -485,22 +478,23 @@ export function createParser(config: ParserConfig): EventSourceParser {
   }
 
   function dispatchEvent() {
-    if (id !== undefined) {
-      onId?.(id)
-    }
+    const message = {id, event: eventType, data}
+    const hasData = dataLines > 0
 
-    if (dataLines > 0) {
-      onEvent?.({
-        id,
-        event: eventType,
-        data,
-      })
-    }
-
+    // Clear the buffers before invoking the callbacks: if one of them throws, the
+    // fields of this event must not leak into the next one.
     id = undefined
     data = ''
     dataLines = 0
     eventType = undefined
+
+    if (message.id !== undefined) {
+      onId?.(message.id)
+    }
+
+    if (hasData) {
+      onEvent?.(message)
+    }
   }
 
   function reset(options: {consume?: boolean} = {}) {
