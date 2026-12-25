@@ -38,7 +38,7 @@ jobs:
       - run: npm ci
 
       - name: Create version PR or publish to npm
-        uses: changesets/action@v2.1.2
+        uses: changesets/action@v2.2.0
         with:
           version-script: npm run release:version
           publish-script: npm run release:publish
