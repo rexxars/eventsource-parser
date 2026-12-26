@@ -553,6 +553,58 @@ test('maxBufferSize: feed throws after overflow, until reset', () => {
   expect(onEvent).toHaveBeenLastCalledWith({id: undefined, event: undefined, data: 'hello'})
 })
 
+test.each(['\n', '\r', '\r\n'])(
+  'maxBufferSize: stops an oversized event inside one chunk (%j)',
+  (ending) => {
+    const onEvent = vi.fn()
+    const onError = vi.fn()
+    const parser = createParser({onEvent, onError, maxBufferSize: 8})
+
+    parser.feed(['data: 1234', 'data: 5678', '', 'data: later', '', ''].join(ending))
+
+    expect(onError).toHaveBeenCalledTimes(1)
+    expect(onError.mock.calls[0]?.[0]).toMatchObject({type: 'max-buffer-size-exceeded'})
+    expect(onEvent).not.toHaveBeenCalled()
+    expect(() => parser.feed('data: next\n\n')).toThrow(/max buffer size/)
+  },
+)
+
+test('maxBufferSize: retains earlier events in the chunk before overflow', () => {
+  const onEvent = vi.fn()
+  const onError = vi.fn()
+  const parser = createParser({onEvent, onError, maxBufferSize: 8})
+
+  parser.feed('data: first\n\ndata: 1234\ndata: 5678\n\ndata: later\n\n')
+
+  expect(onEvent).toHaveBeenCalledTimes(1)
+  expect(onEvent).toHaveBeenCalledWith({id: undefined, event: undefined, data: 'first'})
+  expect(onError).toHaveBeenCalledTimes(1)
+})
+
+test('maxBufferSize: accepts an event at the exact limit within one chunk', () => {
+  const onEvent = vi.fn()
+  const onError = vi.fn()
+  const parser = createParser({onEvent, onError, maxBufferSize: 9})
+
+  parser.feed('data: 1234\ndata: 5678\n\n')
+
+  expect(onError).not.toHaveBeenCalled()
+  expect(onEvent).toHaveBeenCalledWith({id: undefined, event: undefined, data: '1234\n5678'})
+})
+
+test('maxBufferSize: stops the current chunk if onError resets the parser', () => {
+  const onEvent = vi.fn()
+  const onError = vi.fn(() => parser.reset())
+  const parser = createParser({onEvent, onError, maxBufferSize: 8})
+
+  parser.feed('data: 1234\ndata: 5678\n\ndata: discarded\n\n')
+
+  expect(onError).toHaveBeenCalledTimes(1)
+  expect(onEvent).not.toHaveBeenCalled()
+  parser.feed('data: next\n\n')
+  expect(onEvent).toHaveBeenCalledWith({id: undefined, event: undefined, data: 'next'})
+})
+
 test('maxBufferSize: not triggered when events dispatch within the limit', () => {
   const onEvent = vi.fn()
   const onError = vi.fn()

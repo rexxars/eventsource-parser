@@ -80,3 +80,17 @@ test('maxBufferSize: invokes custom onError function and errors the stream', asy
   expect(error).toBeInstanceOf(ParseError)
   expect(error).toMatchObject({type: 'max-buffer-size-exceeded'})
 })
+
+test('maxBufferSize: errors before dispatching overflowing data from one chunk', async () => {
+  const response = new Response('data: 1234\ndata: 5678\n\n')
+  if (!response.body) {
+    throw new Error('No body')
+  }
+
+  const reader = response.body
+    .pipeThrough(new TextDecoderStream())
+    .pipeThrough(new EventSourceParserStream({maxBufferSize: 8}))
+    .getReader()
+
+  await expect(reader.read()).rejects.toMatchObject({type: 'max-buffer-size-exceeded'})
+})

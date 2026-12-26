@@ -125,8 +125,10 @@ export function createParser(config: ParserConfig): EventSourceParser {
   }
 
   function checkBufferSize() {
-    if (maxBufferSize === undefined) return
-    if (pendingFragmentsLength + (data === undefined ? 0 : data.length - 1) <= maxBufferSize) return
+    if (terminated) return true
+    if (maxBufferSize === undefined) return false
+    if (pendingFragmentsLength + (data === undefined ? 0 : data.length - 1) <= maxBufferSize)
+      return false
 
     terminated = true
     pendingFragments.length = 0
@@ -139,6 +141,7 @@ export function createParser(config: ParserConfig): EventSourceParser {
         type: 'max-buffer-size-exceeded',
       }),
     )
+    return true
   }
 
   /**
@@ -215,6 +218,7 @@ export function createParser(config: ParserConfig): EventSourceParser {
           // per-line parser, which handles the SSE field grammar in detail.
           parseLine(chunk, searchIndex, lfIndex)
         }
+        if (maxBufferSize !== undefined && checkBufferSize()) return ''
         searchIndex = lfIndex + 1
         lfIndex = chunk.indexOf('\n', searchIndex)
       }
@@ -249,6 +253,7 @@ export function createParser(config: ParserConfig): EventSourceParser {
       }
 
       parseLine(chunk, searchIndex, lineEnd)
+      if (maxBufferSize !== undefined && checkBufferSize()) return ''
       searchIndex = lineEnd + 1
       // If we just consumed a `\r` and the next char is `\n`, skip it so the
       // pair is treated as a single terminator rather than an empty line.
