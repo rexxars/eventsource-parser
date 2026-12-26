@@ -100,16 +100,37 @@ test('maxBufferSize: invokes custom onError function and errors the stream', asy
 
 test('maxBufferSize: errors before dispatching overflowing data in one chunk', async () => {
   const onError = vi.fn()
-  const response = new Response('data: 1234\ndata: 5678\n\ndata: later\n\n')
-  if (!response.body) {
-    throw new Error('No body')
-  }
+  const stream = new EventSourceParserStream({maxBufferSize: 8, onError})
+  const chunk = 'data: 1234\ndata: 5678\n\ndata: later\n\n'
 
-  const eventStream = response.body
-    .pipeThrough(new TextDecoderStream())
-    .pipeThrough(new EventSourceParserStream({maxBufferSize: 8, onError}))
-    .getReader()
-
-  await expect(eventStream.read()).rejects.toMatchObject({type: 'max-buffer-size-exceeded'})
+  await expectStreamError(stream, chunk, {type: 'max-buffer-size-exceeded'})
   expect(onError).toHaveBeenCalledTimes(1)
 })
+
+test('stops parsing the current chunk when onError is `terminate`', async () => {
+  const onId = vi.fn()
+  const onRetry = vi.fn()
+  const onComment = vi.fn()
+  const stream = new EventSourceParserStream({onError: 'terminate', onId, onRetry, onComment})
+  const chunk = 'bogus\nretry: 5\n: comment\nid: 7\ndata: lost\n\n'
+
+  await expectStreamError(stream, chunk, {type: 'unknown-field', line: 'bogus'})
+
+  // The event with ID 7 was never delivered, so its ID must not be reported either
+  expect(onId).not.toHaveBeenCalled()
+  expect(onRetry).not.toHaveBeenCalled()
+  expect(onComment).not.toHaveBeenCalled()
+})
+
+// Write directly so the error and everything after it arrive in one call to feed().
+async function expectStreamError(
+  stream: EventSourceParserStream,
+  chunk: string,
+  error: Partial<ParseError>,
+) {
+  const reader = stream.readable.getReader()
+  const writer = stream.writable.getWriter()
+  const results = await Promise.allSettled([reader.read(), writer.write(chunk)])
+  const failure = {status: 'rejected', reason: error}
+  expect(results).toMatchObject([failure, failure])
+}
