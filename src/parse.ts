@@ -288,8 +288,7 @@ export function createParser(config: ParserConfig): EventSourceParser {
             continue
           }
           // Multi-line data: concatenate with newline separator per spec.
-          data = dataLines === 0 ? value : `${data}\n${value}`
-          dataLines++
+          appendData(value)
         } else if (isEventPrefix(chunk, searchIndex, firstCharCode)) {
           // `event:` line — set the event type for the next dispatch. Per spec,
           // an empty value resets `event type` to its default (undefined here).
@@ -370,9 +369,7 @@ export function createParser(config: ParserConfig): EventSourceParser {
     if (isDataPrefix(chunk, start, firstCharCode)) {
       // 'data:'.length === 5, 'data: '.length === 6
       const valueStart = chunk.charCodeAt(start + 5) === SPACE ? start + 6 : start + 5
-      const value = chunk.slice(valueStart, end)
-      data = dataLines === 0 ? value : `${data}\n${value}`
-      dataLines++
+      appendData(chunk.slice(valueStart, end))
       return
     }
 
@@ -421,6 +418,19 @@ export function createParser(config: ParserConfig): EventSourceParser {
     processField(field, value, line)
   }
 
+  function appendData(value: string) {
+    // Engines may implement `slice()` as a view that keeps the whole source chunk alive.
+    // `maxBufferSize` only counts the characters in `data`, so without a copy a stream of
+    // short `data:` lines in otherwise discarded chunks could retain far more memory than
+    // the limit allows. No need to copy a value that is about to exceed the limit.
+    const line =
+      maxBufferSize === undefined || data.length + value.length > maxBufferSize
+        ? value
+        : copyString(value)
+    data = dataLines === 0 ? line : `${data}\n${line}`
+    dataLines++
+  }
+
   function processField(field: string, value: string, line: string) {
     // Field names must be compared literally, with no case folding performed.
     switch (field) {
@@ -429,8 +439,7 @@ export function createParser(config: ParserConfig): EventSourceParser {
         eventType = value || undefined
         break
       case 'data':
-        data = dataLines === 0 ? value : `${data}\n${value}`
-        dataLines++
+        appendData(value)
         break
       case 'id':
         // If the field value does not contain U+0000 NULL, then set the `ID` buffer to
@@ -544,6 +553,16 @@ function isEventPrefix(chunk: string, i: number, firstCharCode: number): boolean
     chunk.charCodeAt(i + 4) === 116 &&
     chunk.charCodeAt(i + 5) === 58
   )
+}
+
+/**
+ * Returns a copy of `value` that does not reference the string it was sliced from.
+ *
+ * There is no direct way to ask for this. Concatenating and slicing again detaches the
+ * string in V8 but not in JavaScriptCore; a JSON roundtrip does in both.
+ */
+function copyString(value: string): string {
+  return JSON.parse(JSON.stringify(value))
 }
 
 function isPotentialField(line: string, field: string): boolean {
