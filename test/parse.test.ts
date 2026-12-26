@@ -1,3 +1,6 @@
+import {execFileSync} from 'node:child_process'
+import {fileURLToPath} from 'node:url'
+
 import {expect, test, vi} from 'vitest'
 
 import {ParseError} from '../src/errors.ts'
@@ -1068,46 +1071,27 @@ test('maxBufferSize: not triggered when events dispatch within the limit', () =>
   expect(onEvent).toHaveBeenCalledTimes(100)
 })
 
-// Needs a way to force garbage collection, which is only wired up for Node.js
-test.skipIf('Bun' in globalThis || 'Deno' in globalThis).each([
-  ['before discarded input', [`data: 0123456789abcdef\n: ${'x'.repeat(64 * 1024)}\n`]],
-  ['ending in a split crlf', [`: ${'x'.repeat(64 * 1024)}\r\ndata: 0123456789abcdef\r`, '\n']],
-  [
-    'after a discarded line',
-    [`: ${'x'.repeat(1024)}`, `${'x'.repeat(64 * 1024)}\ndata: 0123456789abcdef\n`],
-  ],
-])(
-  'maxBufferSize: buffered data does not keep the source chunks in memory (%s)',
-  async (_name, chunks) => {
-    const {setFlagsFromString} = await import('node:v8')
-    const {runInNewContext} = await import('node:vm')
-    setFlagsFromString('--expose-gc')
-    const gc: () => void = runInNewContext('gc')
+// Run each measurement in a fresh Node process with garbage collection enabled.
+if (!('Bun' in globalThis || 'Deno' in globalThis)) {
+  const fixture = fileURLToPath(new URL('./retained-heap.ts', import.meta.url))
+  test.each([
+    ['before discarded input', [`data: 0123456789abcdef\n: ${'x'.repeat(64 * 1024)}\n`]],
+    ['ending in a split CRLF', [`: ${'x'.repeat(64 * 1024)}\r\ndata: 0123456789abcdef\r`, '\n']],
+    [
+      'after a discarded line',
+      [`: ${'x'.repeat(1024)}`, `${'x'.repeat(64 * 1024)}\ndata: 0123456789abcdef\n`],
+    ],
+  ])('maxBufferSize: buffered data releases source chunks (%s)', (_name, chunks) => {
+    const retained = execFileSync(
+      process.execPath,
+      ['--expose-gc', '--experimental-strip-types', fixture],
+      {input: JSON.stringify(chunks), encoding: 'utf8', stdio: 'pipe'},
+    )
 
-    const onError = vi.fn()
-    const parser = createParser({onError, maxBufferSize: 64 * 1024})
-    const encoder = new TextEncoder()
-    const decoder = new TextDecoder()
-    const encoded = chunks.map((chunk) => encoder.encode(chunk))
-
-    gc()
-    const before = process.memoryUsage().heapUsed
-    // Decode every time, so that each chunk is a separate string
-    for (let i = 0; i < 1000; i++) {
-      for (const bytes of encoded) {
-        parser.feed(decoder.decode(bytes))
-      }
-    }
-    gc()
-    const retained = process.memoryUsage().heapUsed - before
-    // Release the buffers, so that a failure doesn't affect the next measurement
-    parser.reset()
-
-    // 17 kB of data is buffered, out of 64 MB fed to the parser
-    expect(onError).not.toHaveBeenCalled()
-    expect(retained).toBeLessThan(8 * 1024 * 1024)
-  },
-)
+    // About 17,000 characters of data are buffered after feeding 64 MiB.
+    expect(Number.parseInt(retained, 10)).toBeLessThan(8 * 1024 * 1024)
+  })
+}
 
 test('maxBufferSize: undefined option means unbounded (default behavior)', () => {
   const onEvent = vi.fn()
