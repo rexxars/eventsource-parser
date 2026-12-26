@@ -5,6 +5,13 @@
 All notable changes to this project will be documented in this file. See
 [Conventional Commits](https://conventionalcommits.org) for commit guidelines.
 
+## [3.1.2](https://github.com/rexxars/eventsource-parser/compare/v3.1.1...v3.1.2) (2026-12-26)
+
+### Bug Fixes
+
+- When `maxBufferSize` is set, the parser copies buffered `data` values so small fields no longer keep entire input chunks in memory while an event is incomplete. Thanks to [@marco8154](https://github.com/marco8154) for the report and patch.
+- Check `maxBufferSize` while processing each chunk so the parser stops before dispatching an event whose buffered data exceeds the limit.
+
 ## [3.1.1](https://github.com/rexxars/eventsource-parser/compare/v3.1.0...v3.1.1) (2026-08-10)
 
 ### Bug Fixes
