@@ -1,54 +1,57 @@
 name: Release
 
-# Workflow name based on selected inputs.
-# Fallback to default GitHub naming when expression evaluates to empty string
-run-name: >-
-  ${{
-    inputs.release && 'Release ➤ Publish to NPM' ||
-    ''
-  }}
 on:
-  pull_request:
-  push:
-    branches: [main]
   workflow_dispatch:
-    inputs:
-      release:
-        description: 'Publish new release'
-        required: true
-        default: false
-        type: boolean
+
+permissions: {}
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.head_ref || github.run_id }}
-  cancel-in-progress: true
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: false
 
 jobs:
   release:
-    # only run if opt-in during workflow_dispatch
-    name: 'Release: Publish to NPM'
-    if: always() && github.event.inputs.release == 'true'
+    name: Publish 3.x to npm
+    if: github.ref == 'refs/heads/3.x'
     runs-on: ubuntu-latest
     permissions:
-      contents: write # create GitHub releases, push tags
-      issues: write # semantic-release comments on released issues
-      pull-requests: write # semantic-release comments on released PRs
-      id-token: write # npm trusted publishing (OIDC)
+      contents: write # GitHub release and tag
+      id-token: write # npm trusted publishing and provenance
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
-          # Need to fetch entire commit history to
-          # analyze every commit since last release
-          fetch-depth: 0
-      - uses: actions/setup-node@v4
+          persist-credentials: false
+      - uses: actions/setup-node@v7
         with:
-          node-version: lts/*
+          node-version: '24.x'
           cache: npm
+
+      - name: Check version and extract release notes
+        run: |
+          version=$(node -p "require('./package.json').version")
+          if [[ ! "$version" =~ ^3\.[0-9]+\.[0-9]+$ ]]; then
+            echo "::error::Expected a stable 3.x version, got $version"
+            exit 1
+          fi
+          awk -v heading="## [$version](" '
+            /^## / && found { exit }
+            found { print }
+            index($0, heading) == 1 { found = 1 }
+          ' CHANGELOG.md > "$RUNNER_TEMP/notes.md"
+          grep -q '^[-*] ' "$RUNNER_TEMP/notes.md" || {
+            echo "::error::Missing changelog entries for $version"
+            exit 1
+          }
+          echo "VERSION=$version" >> "$GITHUB_ENV"
+
       - run: npm ci
-        # Branches that will release new versions are defined in .releaserc.json
-      - run: npx semantic-release
-        # Don't allow interrupting the release step if the job is cancelled, as it can lead to an inconsistent state
-        # e.g. git tags were pushed but it exited before `npm publish`
-        if: always()
+      - run: npm exec -- vitest run
+      # prepublishOnly builds and checks the package before publishing.
+      - run: npm publish --tag release-3.x --provenance
+
+      - name: Create GitHub release
         env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh release create "v$VERSION" --target "$GITHUB_SHA" --latest=false \
+            --title "v$VERSION" --notes-file "$RUNNER_TEMP/notes.md"
