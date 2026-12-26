@@ -268,16 +268,7 @@ export function createParser(config: ParserConfig): EventSourceParser {
         // and reset the buffered fields. This is hoisted out of `parseLine` because
         // it's the single most common line shape after `data:` lines.
         if (searchIndex === lfIndex) {
-          if (id !== undefined) {
-            onId?.(id)
-          }
-          if (dataLines > 0) {
-            onEvent?.({id, event: eventType, data})
-          }
-          id = undefined
-          data = ''
-          dataLines = 0
-          eventType = undefined
+          dispatchEvent()
           searchIndex = lfIndex + 1
           lfIndex = chunk.indexOf('\n', searchIndex)
           continue
@@ -289,19 +280,9 @@ export function createParser(config: ParserConfig): EventSourceParser {
           const valueStart =
             chunk.charCodeAt(searchIndex + 5) === SPACE ? searchIndex + 6 : searchIndex + 5
           const value = chunk.slice(valueStart, lfIndex)
-          // Fast path within a fast path: if this is the first data line AND the
-          // next char is another LF (i.e. `data:foo\n\n`), dispatch immediately
-          // without ever writing to the `data` buffer. This is the shape of a
-          // typical single-line SSE event (ChatGPT-style streams, etc.) and is
-          // hot enough to be worth the duplication.
+          // Dispatch single-line events (`data:foo\n\n`) without buffering the value.
           if (dataLines === 0 && chunk.charCodeAt(lfIndex + 1) === LF) {
-            if (id !== undefined) {
-              onId?.(id)
-            }
-            onEvent?.({id, event: eventType, data: value})
-            id = undefined
-            data = ''
-            eventType = undefined
+            dispatchEvent(value)
             searchIndex = lfIndex + 2
             lfIndex = chunk.indexOf('\n', searchIndex)
             continue
@@ -484,23 +465,25 @@ export function createParser(config: ParserConfig): EventSourceParser {
     }
   }
 
-  function dispatchEvent() {
-    if (id !== undefined) {
-      onId?.(id)
-    }
+  // A block without data only reports its ID. An empty data field still emits an event.
+  function dispatchEvent(payload = dataLines > 0 ? data : undefined) {
+    const eventId = id
+    const event = eventType
 
-    if (dataLines > 0) {
-      onEvent?.({
-        id,
-        event: eventType,
-        data,
-      })
-    }
-
+    // Clear the buffers before invoking the callbacks: if one of them throws, the
+    // fields of this event must not leak into the next one.
     id = undefined
     data = ''
     dataLines = 0
     eventType = undefined
+
+    if (eventId !== undefined) {
+      onId?.(eventId)
+    }
+
+    if (payload !== undefined) {
+      onEvent?.({id: eventId, event, data: payload})
+    }
   }
 
   function reset(options: {consume?: boolean} = {}) {
