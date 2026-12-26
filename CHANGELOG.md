@@ -1,5 +1,25 @@
 # 📓 Changelog
 
+## 4.1.4
+
+### Patch Changes
+
+- [#69](https://github.com/rexxars/eventsource-parser/pull/69) [`6de70bc`](https://github.com/rexxars/eventsource-parser/commit/6de70bcb43687054a6084ee4778047ba665de4fa) Thanks [@rexxars](https://github.com/rexxars)! - When `maxBufferSize` is set, the parser now copies buffered `data` values so that small
+  fields no longer keep entire input chunks in memory while an event is incomplete.
+  This also applies to `EventSourceParserStream`.
+
+  Thanks to [@marco8154](https://github.com/marco8154) for the report and patch.
+
+- [#63](https://github.com/rexxars/eventsource-parser/pull/63) [`1cf7eb5`](https://github.com/rexxars/eventsource-parser/commit/1cf7eb56fd45ae6dbfff13e593aa9464dcb971b7) Thanks [@marco8154](https://github.com/marco8154)! - Clear the current event's fields before calling `onId` and `onEvent` so they can't carry over
+  to the next event if either callback throws.
+
+- [#64](https://github.com/rexxars/eventsource-parser/pull/64) [`940297d`](https://github.com/rexxars/eventsource-parser/commit/940297deef85ad128c30481273ff98c0b07b9eee) Thanks [@marco8154](https://github.com/marco8154)! - Stop parsing the current chunk as soon as `EventSourceParserStream` encounters a parse error
+  with `onError: 'terminate'`. This prevents callbacks such as `onId` from running for later events
+  in the same chunk.
+
+  The pending `writer.write()` now rejects with the same `ParseError` as the reader, including
+  when the stream exceeds `maxBufferSize`.
+
 ## 4.1.3
 
 ### Patch Changes
