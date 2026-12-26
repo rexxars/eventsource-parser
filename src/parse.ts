@@ -280,21 +280,9 @@ export function createParser(config: ParserConfig): EventSourceParser {
           const valueStart =
             chunk.charCodeAt(searchIndex + 5) === SPACE ? searchIndex + 6 : searchIndex + 5
           const value = chunk.slice(valueStart, lfIndex)
-          // Fast path within a fast path: if this is the first data line AND the
-          // next char is another LF (i.e. `data:foo\n\n`), dispatch immediately
-          // without ever writing to the `data` buffer. This is the shape of a
-          // typical single-line SSE event (ChatGPT-style streams, etc.) and is
-          // hot enough to be worth the duplication.
+          // Dispatch single-line events (`data:foo\n\n`) without buffering the value.
           if (dataLines === 0 && chunk.charCodeAt(lfIndex + 1) === LF) {
-            const eventId = id
-            const event = eventType
-            // Clear before the callbacks, see `dispatchEvent`
-            id = undefined
-            eventType = undefined
-            if (eventId !== undefined) {
-              onId?.(eventId)
-            }
-            onEvent?.({id: eventId, event, data: value})
+            dispatchEvent(value)
             searchIndex = lfIndex + 2
             lfIndex = chunk.indexOf('\n', searchIndex)
             continue
@@ -477,9 +465,10 @@ export function createParser(config: ParserConfig): EventSourceParser {
     }
   }
 
-  function dispatchEvent() {
-    const message = {id, event: eventType, data}
-    const hasData = dataLines > 0
+  // A block without data only reports its ID. An empty data field still emits an event.
+  function dispatchEvent(payload = dataLines > 0 ? data : undefined) {
+    const eventId = id
+    const event = eventType
 
     // Clear the buffers before invoking the callbacks: if one of them throws, the
     // fields of this event must not leak into the next one.
@@ -488,12 +477,12 @@ export function createParser(config: ParserConfig): EventSourceParser {
     dataLines = 0
     eventType = undefined
 
-    if (message.id !== undefined) {
-      onId?.(message.id)
+    if (eventId !== undefined) {
+      onId?.(eventId)
     }
 
-    if (hasData) {
-      onEvent?.(message)
+    if (payload !== undefined) {
+      onEvent?.({id: eventId, event, data: payload})
     }
   }
 

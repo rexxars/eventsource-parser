@@ -2,4 +2,5 @@
 'eventsource-parser': patch
 ---
 
-fix: do not leak fields into the next event when a callback throws
+Clear the current event's fields before calling `onId` and `onEvent` so they can't carry over
+to the next event if either callback throws.
