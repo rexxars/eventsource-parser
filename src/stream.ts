@@ -44,7 +44,9 @@ export interface StreamOptions {
   onComment?: ((comment: string) => void) | undefined
 
   /**
-   * Maximum number of characters the parser is allowed to buffer across calls to `feed()`.
+   * Maximum combined length of the pending line and the current event's buffered data,
+   * including newlines between `data` fields. Measured in UTF-16 code units (`string.length`).
+   * The limit doesn't cap total heap usage.
    *
    * When the limit is exceeded, the stream is always errored (regardless of the `onError`
    * setting) since the underlying parser is unrecoverable without a `reset()`.
