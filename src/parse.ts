@@ -44,8 +44,10 @@ export function createParser(config: ParserConfig): EventSourceParser {
   // Empty or partial leading BOM; undefined once the BOM check is complete.
   let bomPrefix: string | undefined = ''
   let id: string | undefined
-  let data = ''
-  let dataLines = 0
+  // An empty field is distinct from no data. With maxBufferSize set, each buffered
+  // field includes its trailing LF until dispatch. Without a limit we store only
+  // the separators between fields so dispatch can return the string as-is.
+  let data: string | undefined
   let eventType: string | undefined
 
   // Set after a `maxBufferSize` overflow. Once tripped, `feed()` throws until
@@ -226,14 +228,13 @@ export function createParser(config: ParserConfig): EventSourceParser {
   function checkForBufferOverflow() {
     if (terminated) return true
     if (maxBufferSize === undefined) return false
-    if (pendingFragmentsLength + data.length <= maxBufferSize) return false
+    if (pendingFragmentsLength + (data ? data.length - 1 : 0) <= maxBufferSize) return false
 
     terminated = true
     pendingFragments.length = 0
     pendingFragmentsLength = 0
     id = undefined
-    data = ''
-    dataLines = 0
+    data = undefined
     eventType = undefined
     skippingLine = false
     skipNextLineFeed = false
@@ -281,15 +282,13 @@ export function createParser(config: ParserConfig): EventSourceParser {
             chunk.charCodeAt(searchIndex + 5) === SPACE ? searchIndex + 6 : searchIndex + 5
           const value = chunk.slice(valueStart, lfIndex)
           // Dispatch single-line events (`data:foo\n\n`) without buffering the value.
-          if (dataLines === 0 && chunk.charCodeAt(lfIndex + 1) === LF) {
+          if (data === undefined && chunk.charCodeAt(lfIndex + 1) === LF) {
             dispatchEvent(value)
             searchIndex = lfIndex + 2
             lfIndex = chunk.indexOf('\n', searchIndex)
             continue
           }
-          // Multi-line data: concatenate with newline separator per spec.
-          data = dataLines === 0 ? value : `${data}\n${value}`
-          dataLines++
+          appendData(value)
         } else if (isEventPrefix(chunk, searchIndex, firstCharCode)) {
           // `event:` line — set the event type for the next dispatch. Per spec,
           // an empty value resets `event type` to its default (undefined here).
@@ -370,9 +369,7 @@ export function createParser(config: ParserConfig): EventSourceParser {
     if (isDataPrefix(chunk, start, firstCharCode)) {
       // 'data:'.length === 5, 'data: '.length === 6
       const valueStart = chunk.charCodeAt(start + 5) === SPACE ? start + 6 : start + 5
-      const value = chunk.slice(valueStart, end)
-      data = dataLines === 0 ? value : `${data}\n${value}`
-      dataLines++
+      appendData(chunk.slice(valueStart, end))
       return
     }
 
@@ -421,6 +418,21 @@ export function createParser(config: ParserConfig): EventSourceParser {
     processField(field, value, line)
   }
 
+  function appendData(value: string) {
+    if (maxBufferSize === undefined) {
+      data = data === undefined ? value : data + '\n' + value
+      return
+    }
+
+    // Joining two non-empty strings copies the value out of the input chunk on
+    // V8 and JavaScriptCore. Plain concatenation can keep the whole chunk alive.
+    // Skip the copy on overflow. The final LF doesn't count toward the limit.
+    const prefix = data ?? ''
+    data =
+      prefix +
+      (prefix.length + value.length <= maxBufferSize ? [value, '\n'].join('') : value + '\n')
+  }
+
   function processField(field: string, value: string, line: string) {
     // Field names must be compared literally, with no case folding performed.
     switch (field) {
@@ -429,8 +441,7 @@ export function createParser(config: ParserConfig): EventSourceParser {
         eventType = value || undefined
         break
       case 'data':
-        data = dataLines === 0 ? value : `${data}\n${value}`
-        dataLines++
+        appendData(value)
         break
       case 'id':
         // If the field value does not contain U+0000 NULL, then set the `ID` buffer to
@@ -466,15 +477,16 @@ export function createParser(config: ParserConfig): EventSourceParser {
   }
 
   // A block without data only reports its ID. An empty data field still emits an event.
-  function dispatchEvent(payload = dataLines > 0 ? data : undefined) {
+  function dispatchEvent(
+    payload = maxBufferSize === undefined || data === undefined ? data : data.slice(0, -1),
+  ) {
     const eventId = id
     const event = eventType
 
     // Clear the buffers before invoking the callbacks: if one of them throws, the
     // fields of this event must not leak into the next one.
     id = undefined
-    data = ''
-    dataLines = 0
+    data = undefined
     eventType = undefined
 
     if (eventId !== undefined) {
@@ -494,8 +506,7 @@ export function createParser(config: ParserConfig): EventSourceParser {
 
     bomPrefix = ''
     id = undefined
-    data = ''
-    dataLines = 0
+    data = undefined
     eventType = undefined
     pendingFragments.length = 0
     pendingFragmentsLength = 0

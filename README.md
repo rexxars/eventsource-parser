@@ -133,11 +133,15 @@ const parser = createParser({
 
 By default the parser buffers valid partial lines and event data until a server completes an event. A server (or proxy) that starts a valid field and never terminates the line, or that keeps appending `data:` lines without ever sending a blank line to dispatch the event, can therefore grow the parser's buffers without bound. Lines that cannot become valid SSE fields are discarded without buffering.
 
-Pass a `maxBufferSize` (in characters) to `createParser` to cap this. If the combined size of the pending line buffer and the in-progress event's data buffer exceeds the limit, the parser emits a `ParseError` with `type: 'max-buffer-size-exceeded'` and becomes terminated: subsequent calls to `feed()` will throw until `reset()` is called.
+Pass `maxBufferSize` to `createParser` to limit the combined length of the pending line and the current event's buffered data. The parser counts UTF-16 code units (like JavaScript's `string.length`), including the newlines it inserts between `data` fields.
+
+With a limit set, the parser copies buffered `data` values so that short values don't keep entire input chunks alive. The limit doesn't cap total heap usage.
+
+If the buffers exceed the limit, the parser emits a `ParseError` with `type: 'max-buffer-size-exceeded'` and stops parsing. Subsequent calls to `feed()` throw until you call `reset()`.
 
 ```ts
 const parser = createParser({
-  maxBufferSize: 1024 * 1024, // 1 MB
+  maxBufferSize: 1024 * 1024, // 1,048,576 UTF-16 code units
   onEvent(event) {
     // …
   },
