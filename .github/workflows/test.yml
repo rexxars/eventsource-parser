@@ -51,6 +51,10 @@ jobs:
       - name: Install Dependencies
         run: npm ci
       - name: Run tests
+        env:
+          # Skip Vite's WSL probe on Ubuntu. Deno blocks access to
+          # /proc/sys/fs/binfmt_misc/WSLInterop without --allow-all.
+          __IS_WSL_TEST__: '1'
         run: npm run test:deno
 
   testBun:
