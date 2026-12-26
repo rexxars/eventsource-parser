@@ -287,7 +287,6 @@ export function createParser(config: ParserConfig): EventSourceParser {
             lfIndex = chunk.indexOf('\n', searchIndex)
             continue
           }
-          // Multi-line data: concatenate with newline separator per spec.
           appendData(value)
         } else if (isEventPrefix(chunk, searchIndex, firstCharCode)) {
           // `event:` line — set the event type for the next dispatch. Per spec,
@@ -419,15 +418,17 @@ export function createParser(config: ParserConfig): EventSourceParser {
   }
 
   function appendData(value: string) {
-    // Engines may implement `slice()` as a view that keeps the whole source chunk alive.
-    // `maxBufferSize` only counts the characters in `data`, so without a copy a stream of
-    // short `data:` lines in otherwise discarded chunks could retain far more memory than
-    // the limit allows. No need to copy a value that is about to exceed the limit.
-    const line =
-      maxBufferSize === undefined || data.length + value.length > maxBufferSize
-        ? value
-        : copyString(value)
-    data = dataLines === 0 ? line : `${data}\n${line}`
+    // Count the separator even if the previous data field was empty.
+    const prefix = dataLines === 0 ? '' : `${data}\n`
+
+    // A short slice can keep an entire chunk alive. With a limit, copy only values
+    // that will survive the overflow check. A JSON round trip detaches the slice
+    // in V8 and JavaScriptCore. Concatenating and slicing can keep it in JavaScriptCore.
+    if (maxBufferSize !== undefined && prefix.length + value.length <= maxBufferSize) {
+      value = JSON.parse(JSON.stringify(value))
+    }
+
+    data = prefix + value
     dataLines++
   }
 
@@ -553,16 +554,6 @@ function isEventPrefix(chunk: string, i: number, firstCharCode: number): boolean
     chunk.charCodeAt(i + 4) === 116 &&
     chunk.charCodeAt(i + 5) === 58
   )
-}
-
-/**
- * Returns a copy of `value` that does not reference the string it was sliced from.
- *
- * There is no direct way to ask for this. Concatenating and slicing again detaches the
- * string in V8 but not in JavaScriptCore; a JSON roundtrip does in both.
- */
-function copyString(value: string): string {
-  return JSON.parse(JSON.stringify(value))
 }
 
 function isPotentialField(line: string, field: string): boolean {

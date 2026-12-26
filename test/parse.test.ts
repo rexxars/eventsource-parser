@@ -997,6 +997,20 @@ test.each(['\n', '\r\n', '\r'])(
   },
 )
 
+test('maxBufferSize: preserves buffered strings at the limit after an empty data field', () => {
+  const value = '"quoted"\\path\t\0👋\uD800'
+  const onEvent = vi.fn()
+  const onError = vi.fn()
+  const parser = createParser({onEvent, onError, maxBufferSize: value.length + 1})
+
+  parser.feed('data\n')
+  parser.feed(`data: ${value}\n`)
+  parser.feed('\n')
+
+  expect(onError).not.toHaveBeenCalled()
+  expect(onEvent).toHaveBeenCalledWith({id: undefined, event: undefined, data: `\n${value}`})
+})
+
 test('maxBufferSize: preserves events dispatched before an overflow', () => {
   const onEvent = vi.fn()
   const onError = vi.fn()
