@@ -104,7 +104,8 @@ export interface ParserCallbacks {
  */
 export interface ParserConfig extends ParserCallbacks {
   /**
-   * Maximum number of characters the parser is allowed to buffer across calls to `feed()`.
+   * Maximum combined length of the pending line and the current event's buffered data,
+   * including newlines between `data` fields. Measured in UTF-16 code units (`string.length`).
    *
    * Two unbounded surfaces exist in a streaming SSE parser:
    * - A partial line that has not yet been terminated by `\n`, `\r`, or `\r\n`.
@@ -114,7 +115,8 @@ export interface ParserConfig extends ParserCallbacks {
    * When the combined size of these buffers exceeds `maxBufferSize`, the parser emits a
    * `ParseError` with `type: 'max-buffer-size-exceeded'` to `onError` and becomes
    * terminated — subsequent calls to `feed()` will throw until `reset()` is called.
-   * This protects against unbounded memory growth from malformed or malicious streams.
+   * With a limit set, buffered `data` values are copied so short values don't keep
+   * entire input chunks alive. The limit doesn't cap total heap usage.
    *
    * @defaultValue `undefined` (unbounded)
    */

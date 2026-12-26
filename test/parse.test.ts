@@ -1,3 +1,6 @@
+import {execFileSync} from 'node:child_process'
+import {fileURLToPath} from 'node:url'
+
 import {expect, test, vi} from 'vitest'
 
 import {ParseError} from '../src/errors.ts'
@@ -563,6 +566,44 @@ test('maxBufferSize: not triggered when events dispatch within the limit', () =>
   expect(onError).not.toHaveBeenCalled()
   expect(onEvent).toHaveBeenCalledTimes(100)
 })
+
+test('maxBufferSize: preserves empty fields and escaped characters at the limit', () => {
+  const value = '"quoted"\\path\t\0👋\uD800'
+  const onEvent = vi.fn()
+  const onError = vi.fn()
+  const parser = createParser({onEvent, onError, maxBufferSize: value.length + 1})
+
+  parser.feed('data\n')
+  parser.feed(`data: ${value}\n`)
+  parser.feed('\n')
+
+  expect(onError).not.toHaveBeenCalled()
+  expect(onEvent).toHaveBeenCalledWith({id: undefined, event: undefined, data: `\n${value}`})
+})
+
+// Node 22+ can load the TypeScript fixture in a subprocess with GC exposed.
+if (
+  !('Bun' in globalThis || 'Deno' in globalThis) &&
+  Number(process.versions.node.split('.')[0]) >= 22
+) {
+  const fixture = fileURLToPath(new URL('./retained-heap.ts', import.meta.url))
+  test.each([
+    ['before discarded input', [`data: 0123456789abcdef\n: ${'x'.repeat(64 * 1024)}\n`]],
+    ['ending in a split CRLF', [`: ${'x'.repeat(64 * 1024)}\r\ndata: 0123456789abcdef\r`, '\n']],
+    [
+      'after a discarded line',
+      [`: ${'x'.repeat(1024)}`, `${'x'.repeat(64 * 1024)}\ndata: 0123456789abcdef\n`],
+    ],
+  ])('maxBufferSize: buffered data releases source chunks (%s)', (_name, chunks) => {
+    const retained = execFileSync(
+      process.execPath,
+      ['--expose-gc', '--experimental-strip-types', fixture],
+      {input: JSON.stringify(chunks), encoding: 'utf8', stdio: 'pipe'},
+    )
+
+    expect(Number.parseInt(retained, 10)).toBeLessThan(8 * 1024 * 1024)
+  })
+}
 
 test('maxBufferSize: undefined option means unbounded (default behavior)', () => {
   const onEvent = vi.fn()

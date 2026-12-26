@@ -47,8 +47,9 @@ export function createParser(config: ParserConfig): EventSourceParser {
 
   let isFirstChunk = true
   let id: string | undefined
-  let data = ''
-  let dataLines = 0
+  // With maxBufferSize set, each buffered field includes its trailing LF until
+  // dispatch. Without a limit, only separators between fields are retained.
+  let data: string | undefined
   let eventType: string | undefined
 
   // Set after a `maxBufferSize` overflow. Once tripped, `feed()` throws until
@@ -125,14 +126,13 @@ export function createParser(config: ParserConfig): EventSourceParser {
 
   function checkBufferSize() {
     if (maxBufferSize === undefined) return
-    if (pendingFragmentsLength + data.length <= maxBufferSize) return
+    if (pendingFragmentsLength + (data === undefined ? 0 : data.length - 1) <= maxBufferSize) return
 
     terminated = true
     pendingFragments.length = 0
     pendingFragmentsLength = 0
     id = undefined
-    data = ''
-    dataLines = 0
+    data = undefined
     eventType = undefined
     onError(
       new ParseError(`Buffered data exceeded max buffer size of ${maxBufferSize} characters`, {
@@ -164,12 +164,15 @@ export function createParser(config: ParserConfig): EventSourceParser {
         // and reset the buffered fields. This is hoisted out of `parseLine` because
         // it's the single most common line shape after `data:` lines.
         if (searchIndex === lfIndex) {
-          if (dataLines > 0) {
-            onEvent({id, event: eventType, data})
+          if (data !== undefined) {
+            onEvent({
+              id,
+              event: eventType,
+              data: maxBufferSize === undefined ? data : data.slice(0, -1),
+            })
           }
           id = undefined
-          data = ''
-          dataLines = 0
+          data = undefined
           eventType = undefined
           searchIndex = lfIndex + 1
           lfIndex = chunk.indexOf('\n', searchIndex)
@@ -187,18 +190,16 @@ export function createParser(config: ParserConfig): EventSourceParser {
           // without ever writing to the `data` buffer. This is the shape of a
           // typical single-line SSE event (ChatGPT-style streams, etc.) and is
           // hot enough to be worth the duplication.
-          if (dataLines === 0 && chunk.charCodeAt(lfIndex + 1) === LF) {
+          if (data === undefined && chunk.charCodeAt(lfIndex + 1) === LF) {
             onEvent({id, event: eventType, data: value})
             id = undefined
-            data = ''
+            data = undefined
             eventType = undefined
             searchIndex = lfIndex + 2
             lfIndex = chunk.indexOf('\n', searchIndex)
             continue
           }
-          // Multi-line data: concatenate with newline separator per spec.
-          data = dataLines === 0 ? value : `${data}\n${value}`
-          dataLines++
+          appendData(value)
         } else if (isEventPrefix(chunk, searchIndex, firstCharCode)) {
           // `event:` line — set the event type for the next dispatch. Per spec,
           // an empty value resets `event type` to its default (undefined here).
@@ -271,8 +272,7 @@ export function createParser(config: ParserConfig): EventSourceParser {
       // 'data:'.length === 5, 'data: '.length === 6
       const valueStart = chunk.charCodeAt(start + 5) === SPACE ? start + 6 : start + 5
       const value = chunk.slice(valueStart, end)
-      data = dataLines === 0 ? value : `${data}\n${value}`
-      dataLines++
+      appendData(value)
       return
     }
 
@@ -321,6 +321,20 @@ export function createParser(config: ParserConfig): EventSourceParser {
     processField(field, value, line)
   }
 
+  function appendData(value: string) {
+    if (maxBufferSize === undefined) {
+      data = data === undefined ? value : data + '\n' + value
+      return
+    }
+
+    // Joining the value with its trailing LF copies it out of the source chunk
+    // in V8 and JavaScriptCore. Skip the copy when the value will exceed the limit.
+    const prefix = data ?? ''
+    data =
+      prefix +
+      (prefix.length + value.length <= maxBufferSize ? [value, '\n'].join('') : value + '\n')
+  }
+
   function processField(field: string, value: string, line: string) {
     // Field names must be compared literally, with no case folding performed.
     switch (field) {
@@ -329,8 +343,7 @@ export function createParser(config: ParserConfig): EventSourceParser {
         eventType = value || undefined
         break
       case 'data':
-        data = dataLines === 0 ? value : `${data}\n${value}`
-        dataLines++
+        appendData(value)
         break
       case 'id':
         // If the field value does not contain U+0000 NULL, then set the `ID` buffer to
@@ -366,17 +379,16 @@ export function createParser(config: ParserConfig): EventSourceParser {
   }
 
   function dispatchEvent() {
-    if (dataLines > 0) {
+    if (data !== undefined) {
       onEvent({
         id,
         event: eventType,
-        data,
+        data: maxBufferSize === undefined ? data : data.slice(0, -1),
       })
     }
 
     id = undefined
-    data = ''
-    dataLines = 0
+    data = undefined
     eventType = undefined
   }
 
@@ -388,8 +400,7 @@ export function createParser(config: ParserConfig): EventSourceParser {
 
     isFirstChunk = true
     id = undefined
-    data = ''
-    dataLines = 0
+    data = undefined
     eventType = undefined
     pendingFragments.length = 0
     pendingFragmentsLength = 0
