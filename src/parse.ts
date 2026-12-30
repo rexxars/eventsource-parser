@@ -197,9 +197,9 @@ export function createParser(config: ParserConfig): EventSourceParser {
     // the no-terminator append path, and discarding it would eat the terminator and
     // make skip mode swallow the next line.
     if (trailing.charCodeAt(trailing.length - 1) === CR) {
-      parseLine(trailing, 0, trailing.length - 1)
-      if (checkForBufferOverflow()) return
+      // Record the split before parsing, since a callback may throw.
       skipNextLineFeed = true
+      parseLine(trailing, 0, trailing.length - 1)
       return
     }
 
