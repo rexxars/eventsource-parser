@@ -1,5 +1,11 @@
 # 📓 Changelog
 
+## 4.1.5
+
+### Patch Changes
+
+- [#70](https://github.com/rexxars/eventsource-parser/pull/70) [`1e729d1`](https://github.com/rexxars/eventsource-parser/commit/1e729d15a4dd91f5e51d369dca5722bef6688654) Thanks [@fireheartjerry](https://github.com/fireheartjerry)! - Keep an SSE event intact when a callback throws between the CR and LF of a line ending and parsing resumes with the next chunk.
+
 ## 4.1.4
 
 ### Patch Changes
