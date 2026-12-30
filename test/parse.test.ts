@@ -1146,6 +1146,7 @@ test('does not leak fields into the next event when `onId` throws', () => {
 test.each([
   ['onComment', ': heartbeat'],
   ['onRetry', 'retry: 1000'],
+  ['onError', 'retry: nope'],
 ] as const)('keeps a split CRLF together when `%s` throws', (callback, line) => {
   const onEvent = vi.fn()
   const parser = createParser({

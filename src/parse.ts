@@ -200,7 +200,6 @@ export function createParser(config: ParserConfig): EventSourceParser {
       // Record the split before parsing, since a callback may throw.
       skipNextLineFeed = true
       parseLine(trailing, 0, trailing.length - 1)
-      checkForBufferOverflow()
       return
     }
 
