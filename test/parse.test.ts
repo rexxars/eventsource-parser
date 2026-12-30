@@ -1143,6 +1143,30 @@ test('does not leak fields into the next event when `onId` throws', () => {
   expect(onEvent).toHaveBeenCalledWith({id: undefined, event: undefined, data: 'next'})
 })
 
+test.each([
+  ['onComment', ': heartbeat'],
+  ['onRetry', 'retry: 1000'],
+] as const)('keeps a split CRLF together when `%s` throws', (callback, line) => {
+  const onEvent = vi.fn()
+  const parser = createParser({
+    onEvent,
+    [callback]() {
+      throw new Error(`${callback} failed`)
+    },
+  })
+
+  expect(() => parser.feed(`data: {"text":\r\n${line}\r`)).toThrow(`${callback} failed`)
+  expect(onEvent).not.toHaveBeenCalled()
+  parser.feed('\ndata: "hello"}\r\n\r\n')
+
+  expect(onEvent).toHaveBeenCalledTimes(1)
+  expect(onEvent).toHaveBeenCalledWith({
+    id: undefined,
+    event: undefined,
+    data: '{"text":\n"hello"}',
+  })
+})
+
 test('passing a function to `createParser` will throw with helpful error', () => {
   expect(() => {
     // @ts-expect-error Should not allow a function, typing-wise
