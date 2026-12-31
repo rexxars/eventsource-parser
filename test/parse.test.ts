@@ -1168,6 +1168,23 @@ test.each([
   })
 })
 
+test('reset clears the previous stream when consuming a trailing retry field throws', () => {
+  const onEvent = vi.fn()
+  const parser = createParser({
+    onEvent,
+    onRetry() {
+      throw new Error('onRetry failed')
+    },
+  })
+
+  parser.feed('id: 1\nevent: update\ndata: old\nretry: 1000')
+  expect(() => parser.reset({consume: true})).toThrow('onRetry failed')
+  parser.feed('data: new\n\n')
+
+  expect(onEvent).toHaveBeenCalledTimes(1)
+  expect(onEvent).toHaveBeenCalledWith({id: undefined, event: undefined, data: 'new'})
+})
+
 test('passing a function to `createParser` will throw with helpful error', () => {
   expect(() => {
     // @ts-expect-error Should not allow a function, typing-wise
