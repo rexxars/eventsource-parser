@@ -499,20 +499,22 @@ export function createParser(config: ParserConfig): EventSourceParser {
   }
 
   function reset(options: {consume?: boolean} = {}) {
-    if (options.consume && pendingFragments.length > 0) {
-      const incompleteLine = pendingFragments.join('')
-      parseLine(incompleteLine, 0, incompleteLine.length)
+    try {
+      if (options.consume && pendingFragments.length > 0) {
+        const incompleteLine = pendingFragments.join('')
+        parseLine(incompleteLine, 0, incompleteLine.length)
+      }
+    } finally {
+      bomPrefix = ''
+      id = undefined
+      data = undefined
+      eventType = undefined
+      pendingFragments.length = 0
+      pendingFragmentsLength = 0
+      terminated = false
+      skippingLine = false
+      skipNextLineFeed = false
     }
-
-    bomPrefix = ''
-    id = undefined
-    data = undefined
-    eventType = undefined
-    pendingFragments.length = 0
-    pendingFragmentsLength = 0
-    terminated = false
-    skippingLine = false
-    skipNextLineFeed = false
   }
 
   return {feed, reset}
